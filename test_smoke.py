@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 
@@ -46,6 +47,11 @@ class SmokeError(Exception):
     """Проверка не пройдена (сервер отвечает, но неправильно)."""
 
 
+def _headers(api_key: str) -> dict:
+    """Заголовки авторизации, если llama-server запущен с --api-key."""
+    return {"Authorization": f"Bearer {api_key}"} if api_key else {}
+
+
 def check_health(base_url: str, timeout: float) -> None:
     try:
         r = requests.get(f"{base_url}/health", timeout=min(timeout, 15))
@@ -62,8 +68,8 @@ def check_health(base_url: str, timeout: float) -> None:
     print(f"{OK} /health — сервер жив")
 
 
-def list_models(base_url: str, timeout: float) -> list[str]:
-    r = requests.get(f"{base_url}/v1/models", timeout=min(timeout, 30))
+def list_models(base_url: str, timeout: float, api_key: str = "") -> list[str]:
+    r = requests.get(f"{base_url}/v1/models", headers=_headers(api_key), timeout=min(timeout, 30))
     if r.status_code != 200:
         raise SmokeError(f"/v1/models вернул HTTP {r.status_code}: {r.text[:200]}")
     data = r.json().get("data") or []
@@ -74,8 +80,9 @@ def list_models(base_url: str, timeout: float) -> list[str]:
     return ids
 
 
-def check_tokenize(base_url: str, timeout: float) -> None:
-    r = requests.post(f"{base_url}/tokenize", json={"content": "Привет, мир! Hello, world!"}, timeout=min(timeout, 30))
+def check_tokenize(base_url: str, timeout: float, api_key: str = "") -> None:
+    r = requests.post(f"{base_url}/tokenize", json={"content": "Привет, мир! Hello, world!"},
+                      headers=_headers(api_key), timeout=min(timeout, 30))
     if r.status_code != 200:
         print(f"{WARN} /tokenize вернул HTTP {r.status_code} — пропускаю (не критично)")
         return
@@ -94,7 +101,7 @@ def _extract_text(message: dict) -> tuple[str, str]:
     return str(content), str(reasoning)
 
 
-def check_chat(base_url: str, model: str, timeout: float) -> None:
+def check_chat(base_url: str, model: str, timeout: float, api_key: str = "") -> None:
     payload = {
         "model": model,
         "messages": [
@@ -106,7 +113,7 @@ def check_chat(base_url: str, model: str, timeout: float) -> None:
         "stream": False,
     }
     t0 = time.time()
-    r = requests.post(f"{base_url}/v1/chat/completions", json=payload, timeout=timeout)
+    r = requests.post(f"{base_url}/v1/chat/completions", json=payload, headers=_headers(api_key), timeout=timeout)
     elapsed = time.time() - t0
     if r.status_code != 200:
         raise SmokeError(f"/v1/chat/completions вернул HTTP {r.status_code}: {r.text[:300]}")
@@ -123,7 +130,7 @@ def check_chat(base_url: str, model: str, timeout: float) -> None:
     print(f"{OK} chat (без стрима) — {elapsed:.1f} с, ответ: «{sample}»{extra}")
 
 
-def check_stream(base_url: str, model: str, timeout: float) -> None:
+def check_stream(base_url: str, model: str, timeout: float, api_key: str = "") -> None:
     payload = {
         "model": model,
         "messages": [
@@ -140,7 +147,8 @@ def check_stream(base_url: str, model: str, timeout: float) -> None:
     content_parts: list[str] = []
     reasoning_parts: list[str] = []
     timings: dict = {}
-    with requests.post(f"{base_url}/v1/chat/completions", json=payload, stream=True, timeout=timeout) as r:
+    with requests.post(f"{base_url}/v1/chat/completions", json=payload, stream=True,
+                       headers=_headers(api_key), timeout=timeout) as r:
         if r.status_code != 200:
             raise SmokeError(f"stream вернул HTTP {r.status_code}: {r.text[:300]}")
         for raw in r.iter_lines(decode_unicode=False):
@@ -185,6 +193,8 @@ def main() -> int:
     ap.add_argument("--base-url", default="http://127.0.0.1:8080", help="адрес llama-server (по умолчанию http://127.0.0.1:8080)")
     ap.add_argument("--model", default="", help="id модели; по умолчанию берётся первая из /v1/models")
     ap.add_argument("--timeout", type=float, default=240.0, help="таймаут запроса к модели, сек (по умолчанию 240)")
+    ap.add_argument("--api-key", default=os.environ.get("LLAMA_API_KEY", ""),
+                    help="API-ключ llama-server (если запущен с --api-key); по умолчанию из переменной LLAMA_API_KEY")
     ap.add_argument("--no-stream", action="store_true", help="пропустить проверку стриминга")
     args = ap.parse_args()
     base_url = args.base_url.rstrip("/")
@@ -192,13 +202,13 @@ def main() -> int:
     print(f"Smoke-тест: {base_url}")
     try:
         check_health(base_url, args.timeout)
-        ids = list_models(base_url, args.timeout)
+        ids = list_models(base_url, args.timeout, args.api_key)
         model = args.model or ids[0]
         print(f"   проверяемая модель: {model}")
-        check_tokenize(base_url, args.timeout)
-        check_chat(base_url, model, args.timeout)
+        check_tokenize(base_url, args.timeout, args.api_key)
+        check_chat(base_url, model, args.timeout, args.api_key)
         if not args.no_stream:
-            check_stream(base_url, model, args.timeout)
+            check_stream(base_url, model, args.timeout, args.api_key)
     except ConnectionError as e:
         print(f"{FAIL} Нет соединения с llama-server ({e}).")
         print("   Сервер ещё не запущен? Выполни ячейки блокнота по порядку (или перезапусти ячейку «Запуск llama-server»).")

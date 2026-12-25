@@ -20,5 +20,9 @@
   "host": "127.0.0.1",
   "port": 8080,
   "auto_start": true,
-  "ui_height": 860
+  "ui_height": 860,
+  "tunnel_enabled": true,
+  "tunnel_api_key": "auto",
+  "tunnel_protocol": "http2",
+  "tunnel_timeout_sec": 90
 }
