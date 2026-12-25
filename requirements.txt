@@ -1,0 +1,7 @@
+# Зависимости пользовательской части (UI и загрузка модели).
+# Проверено 26.12.2026: Python 3.10–3.13, Google Colab (2026.10+ — Python 3.13) и локально Windows.
+# PyTorch НЕ указывается намеренно: в Colab используется предустановленный torch с поддержкой CUDA.
+# llama.cpp ставится не из pip, а официальной nightly-сборкой (CUDA) из GitHub Releases — см. блокнот.
+gradio==6.34.0
+huggingface_hub==2.8.0
+requests>=2.31,<3
